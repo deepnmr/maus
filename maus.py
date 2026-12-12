@@ -144,10 +144,14 @@ def load_hmqc(path: str) -> List[Peak]:
   anonymous peak id; the res_type cell may be a bare type (`L`) or a tentative
   assignment (`L45D2`) that pins the peak's domain to one methyl."""
   peaks: List[Peak] = []
-  for line in Path(path).read_text().splitlines():
-    if not line.strip() or line.startswith('#') or line.startswith('label'):
+  seen = set()
+  for number, line in enumerate(Path(path).read_text().splitlines(), 1):
+    if not line.strip() or line.startswith('#') or line == 'label\tH_ppm\tC_ppm\tres_type':
       continue
     label, h, c, rtype = line.split('\t')
+    if label in seen:
+      raise ValueError(f'{path}:{number}: duplicate HMQC label {label!r}')
+    seen.add(label)
     one, tent = parse_res_field(rtype)
     peaks.append(Peak(index=len(peaks), peak_id=label, res_type=one,
                       h_ppm=float(h), c_ppm=float(c), tentative=tent))
@@ -157,10 +161,12 @@ def load_hmqc(path: str) -> List[Peak]:
 def load_truth(path: str) -> Dict[str, str]:
   """Truth key: label  H_ppm  C_ppm  res_type  True.  Returns {label: True}."""
   truth: Dict[str, str] = {}
-  for line in Path(path).read_text().splitlines():
-    if not line.strip() or line.startswith('#') or line.startswith('label'):
+  for number, line in enumerate(Path(path).read_text().splitlines(), 1):
+    if not line.strip() or line.startswith('#') or line.startswith('label\tH_ppm\tC_ppm\t'):
       continue
     cols = line.split('\t')
+    if cols[0] in truth:
+      raise ValueError(f'{path}:{number}: duplicate truth label {cols[0]!r}')
     truth[cols[0]] = cols[4].strip()
   return truth
 
@@ -172,7 +178,7 @@ def load_ccch(path: str, id_prefix: str) -> List[Tuple[float, float, float]]:
   Used for both NOESY and HMBC-HMQC (same layout)."""
   rows = []
   for line in Path(path).read_text().splitlines():
-    if not line.strip() or line.startswith('#') or line.startswith('label'):
+    if not line.strip() or line.startswith('#') or line.startswith('label\tC1\tC2\tH2'):
       continue
     _label, c1, c2, h2 = line.split('\t')[:4]
     rows.append((float(c1), float(c2), float(h2)))
@@ -343,7 +349,11 @@ def main(argv=None):
 
   labeling = parse_labeling(args.labeling)
   methyls = parse_structure(Path(args.pdb).read_text().splitlines(), labeling)
-  peaks = load_hmqc(args.hmqc)
+  try:
+    peaks = load_hmqc(args.hmqc)
+    truth = load_truth(args.truth) if args.truth else {}
+  except ValueError as exc:
+    ap.error(str(exc))
   crosses = load_noesy(args.noesy)
 
   gem, short_g, long_g = build_structure_graph(methyls, args.short_cut, args.long_cut)
@@ -355,7 +365,6 @@ def main(argv=None):
   options = maus.solve_options()
 
   label_by_index = {m.index: m.label for m in methyls}
-  truth = load_truth(args.truth) if args.truth else {}
 
   def truth_of(p):
     return truth.get(p.peak_id, '')
@@ -366,7 +375,7 @@ def main(argv=None):
       for p in peaks:
         labels = [label_by_index[g] for g in options[p.index]]
         t = truth_of(p)
-        in_set = '' if not truth else int(t in labels)
+        in_set = '' if not t else int(t in labels)
         f.write(f'{p.peak_id}\t{p.res_type}\t{len(labels)}\t'
                 f'{",".join(labels)}\t{t}\t{in_set}\n')
 
@@ -398,15 +407,20 @@ def main(argv=None):
   print(f'ambiguous(>3 options) = {amb_more}/{n}')
   print(f'unassigned            = {unassigned}/{n}')
 
-  if truth:
-    correct_in_set = sum(1 for p in peaks
+  scored = [p for p in peaks if truth_of(p)]
+  if scored:
+    total = len(scored)
+    correct_in_set = sum(1 for p in scored
                          if truth_of(p) in [label_by_index[g] for g in options[p.index]])
-    unique_correct = sum(1 for p in peaks
-                         if len(options[p.index]) == 1
-                         and label_by_index[options[p.index][0]] == truth_of(p))
-    denom = unique or 1
-    print(f'truth in option set   = {correct_in_set}/{n} = {100*correct_in_set/n:.1f}%  (error rate {100*(n-correct_in_set)/n:.1f}%)')
-    print(f'unique calls correct  = {unique_correct}/{unique} = {100*unique_correct/denom:.1f}%')
+    singles = [p for p in scored if len(options[p.index]) == 1]
+    print(f'truth in option set   = {correct_in_set}/{total} = {100*correct_in_set/total:.1f}%  (error rate {100*(total-correct_in_set)/total:.1f}%)')
+    if singles:
+      correct = sum(label_by_index[options[p.index][0]] == truth_of(p) for p in singles)
+      print(f'unique calls correct  = {correct}/{len(singles)} = {100*correct/len(singles):.1f}%')
+    else:
+      print('unique calls correct  = 0/0 (not applicable)')
+  elif args.truth:
+    print('(no matching truth values; scoring skipped)')
   else:
     print('(no --truth given; scoring skipped)')
   return 0
