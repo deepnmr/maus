@@ -144,10 +144,14 @@ def load_hmqc(path: str) -> List[Peak]:
   anonymous peak id; the res_type cell may be a bare type (`L`) or a tentative
   assignment (`L45D2`) that pins the peak's domain to one methyl."""
   peaks: List[Peak] = []
-  for line in Path(path).read_text().splitlines():
+  seen = set()
+  for number, line in enumerate(Path(path).read_text().splitlines(), 1):
     if not line.strip() or line.startswith('#') or line == 'label\tH_ppm\tC_ppm\tres_type':
       continue
     label, h, c, rtype = line.split('\t')
+    if label in seen:
+      raise ValueError(f'{path}:{number}: duplicate HMQC label {label!r}')
+    seen.add(label)
     one, tent = parse_res_field(rtype)
     peaks.append(Peak(index=len(peaks), peak_id=label, res_type=one,
                       h_ppm=float(h), c_ppm=float(c), tentative=tent))
@@ -157,10 +161,12 @@ def load_hmqc(path: str) -> List[Peak]:
 def load_truth(path: str) -> Dict[str, str]:
   """Truth key: label  H_ppm  C_ppm  res_type  True.  Returns {label: True}."""
   truth: Dict[str, str] = {}
-  for line in Path(path).read_text().splitlines():
+  for number, line in enumerate(Path(path).read_text().splitlines(), 1):
     if not line.strip() or line.startswith('#') or line.startswith('label\tH_ppm\tC_ppm\t'):
       continue
     cols = line.split('\t')
+    if cols[0] in truth:
+      raise ValueError(f'{path}:{number}: duplicate truth label {cols[0]!r}')
     truth[cols[0]] = cols[4].strip()
   return truth
 
@@ -343,7 +349,11 @@ def main(argv=None):
 
   labeling = parse_labeling(args.labeling)
   methyls = parse_structure(Path(args.pdb).read_text().splitlines(), labeling)
-  peaks = load_hmqc(args.hmqc)
+  try:
+    peaks = load_hmqc(args.hmqc)
+    truth = load_truth(args.truth) if args.truth else {}
+  except ValueError as exc:
+    ap.error(str(exc))
   crosses = load_noesy(args.noesy)
 
   gem, short_g, long_g = build_structure_graph(methyls, args.short_cut, args.long_cut)
@@ -355,7 +365,6 @@ def main(argv=None):
   options = maus.solve_options()
 
   label_by_index = {m.index: m.label for m in methyls}
-  truth = load_truth(args.truth) if args.truth else {}
 
   def truth_of(p):
     return truth.get(p.peak_id, '')
