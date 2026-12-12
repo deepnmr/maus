@@ -145,7 +145,7 @@ def load_hmqc(path: str) -> List[Peak]:
   assignment (`L45D2`) that pins the peak's domain to one methyl."""
   peaks: List[Peak] = []
   for line in Path(path).read_text().splitlines():
-    if not line.strip() or line.startswith('#') or line.startswith('label'):
+    if not line.strip() or line.startswith('#') or line == 'label\tH_ppm\tC_ppm\tres_type':
       continue
     label, h, c, rtype = line.split('\t')
     one, tent = parse_res_field(rtype)
@@ -158,7 +158,7 @@ def load_truth(path: str) -> Dict[str, str]:
   """Truth key: label  H_ppm  C_ppm  res_type  True.  Returns {label: True}."""
   truth: Dict[str, str] = {}
   for line in Path(path).read_text().splitlines():
-    if not line.strip() or line.startswith('#') or line.startswith('label'):
+    if not line.strip() or line.startswith('#') or line.startswith('label\tH_ppm\tC_ppm\t'):
       continue
     cols = line.split('\t')
     truth[cols[0]] = cols[4].strip()
@@ -172,7 +172,7 @@ def load_ccch(path: str, id_prefix: str) -> List[Tuple[float, float, float]]:
   Used for both NOESY and HMBC-HMQC (same layout)."""
   rows = []
   for line in Path(path).read_text().splitlines():
-    if not line.strip() or line.startswith('#') or line.startswith('label'):
+    if not line.strip() or line.startswith('#') or line.startswith('label\tC1\tC2\tH2'):
       continue
     _label, c1, c2, h2 = line.split('\t')[:4]
     rows.append((float(c1), float(c2), float(h2)))
