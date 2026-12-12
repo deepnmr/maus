@@ -65,6 +65,8 @@ python maus.py PDB HMQC.tsv NOESY.tsv [--hmbc HMBC.tsv] [--truth TRUTH.tsv] [opt
   `--hmbc`.
 - `TRUTH.tsv` (optional, scoring only) — `label ⇥ H_ppm ⇥ C_ppm ⇥ res_type ⇥ True`,
   where `True` is the real methyl for each label. Pass with `--truth` to score.
+  Only peaks with a matching, nonempty `True` value count toward accuracy.
+  For other peaks, `truth_in_set` is blank in the output TSV.
 
 Build all three from a BMRB shift file plus a PDB with `make_peaklists.py`
 (see below).
